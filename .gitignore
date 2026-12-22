@@ -1,0 +1,26 @@
+# Datasets
+data/raw/
+data/processed/
+
+# Generated outputs
+outputs/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Model weights and exports
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.engine
+
+# Local configuration
+.env
+.vscode/
+context.md
