@@ -1,8 +1,8 @@
 # Industrial Defect Inspection and Edge AI
 
-This project studies how well models can classify and localize industrial defects with limited labeled data. The current pipeline prepares four MVTec AD categories for instance segmentation and evaluates data quality before training.
+This project studies how well models can classify and localize industrial defects with limited labeled data. We trained YOLO11n-seg on four MVTec AD categories using original images alone and with copy-paste augmentation.
 
-The longer-term goal is to compare lightweight CNNs and vision-language models, study how much supervised training helps GRPO, and benchmark inference on NVIDIA Jetson.
+The longer-term goal is to compare lightweight CNNs and vision-language models (VLMs) on the same workstation and study how much supervised training helps GRPO.
 
 ## Setup
 
@@ -63,6 +63,22 @@ Open [the exploration notebook](notebooks/01_data_exploration.ipynb) in VS Code,
 - **Combined defects.** Regions in `wood_combined` and `zipper_combined` inherit the image label. Their individual defect types are unknown.
 - **Mask fidelity.** YOLO polygons reproduced 485 of 497 masks exactly in the OpenCV check. Outer contours filled small holes in 12 masks. The COCO masks retain the original pixels.
 - **Augmentation artifacts.** Rectangular patches can introduce visible seams or transfer background pixels, especially around toothbrush heads.
+
+## Deployment plan
+
+### YOLO11n-seg on the FAU workstation
+
+1. Verify GPU access and TensorRT availability directly in WSL2.
+2. Export `best.pt` to FP32 ONNX and compare boxes, scores and masks with PyTorch on the same images.
+3. Build a workstation FP32 TensorRT engine with `trtexec`.
+4. Run one image end to end in Python with TensorRT and OpenCV. Save the annotated image locally.
+5. Check predictions against PyTorch and benchmark accuracy, latency, throughput and memory on the 200 real test images.
+
+### VLMs on the same workstation
+
+Start with zero-shot evaluation, then explore supervised fine-tuning and GRPO. Deploy the selected VLM locally and compare it with YOLO on the same test images using metrics both models support.
+
+Decide whether to pursue Jetson deployment after the workstation comparison.
 
 ## Dataset credit
 
