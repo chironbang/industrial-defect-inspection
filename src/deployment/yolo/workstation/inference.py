@@ -16,8 +16,8 @@ def load_engine(engine_path):
 
     return logger, runtime, engine, execution_context
 
-def preprocess(image_path):
-    image = cv2.imread(image_path, cv2.IMREAD_COLOR_BGR)
+def preprocess(image):
+    
     h, w, c = image.shape
     r = min(640/w, 640/h)
     new_size = (round(w*r), round(h*r))
@@ -37,30 +37,38 @@ def preprocess(image_path):
 
     resized_image = np.ascontiguousarray(resized_image)
 
-    return image, resized_image, r, (left, top)
+    return resized_image, r, (left, top)
 
-
-def infer(engine, execution_context, image):
-    input_tensor = torch.from_numpy(image).cuda()
+def allocate_buffers(engine, execution_context):
     outputs = []
 
     for i in range(engine.num_io_tensors):
         name = engine.get_tensor_name(i)
         mode = engine.get_tensor_mode(name)
+        shape = engine.get_tensor_shape(name)
+        tensor = torch.empty(size=tuple(shape), dtype=torch.float32, device="cuda")
         if mode == trt.TensorIOMode.INPUT:
-            tensor = input_tensor
+            input_tensor = tensor
         else:
-            shape = engine.get_tensor_shape(name)
-            tensor = torch.empty(size=tuple(shape), dtype=torch.float32, device="cuda")
             outputs.append(tensor)
 
         execution_context.set_tensor_address(name, tensor.data_ptr())
 
+    return input_tensor, outputs
+
+def infer_trt(execution_context, outputs):
     stream = torch.cuda.current_stream()
     execution_context.execute_async_v3(stream_handle=stream.cuda_stream)
+    return outputs[0], outputs[1]
+
+def infer(execution_context, input_tensor, outputs, image):
+
+    input_tensor.copy_(torch.from_numpy(image))
+    detection_out, mask_prototypes = infer_trt(execution_context, outputs)
+    stream = torch.cuda.current_stream()
     stream.synchronize()
-    detection_out = outputs[0].cpu().numpy()
-    mask_prototypes = outputs[1].cpu().numpy()
+    detection_out = detection_out.cpu().numpy()
+    mask_prototypes = mask_prototypes.cpu().numpy()
 
     return detection_out, mask_prototypes
 
@@ -179,8 +187,12 @@ def main():
 
     torch.cuda.set_device(args.device)
     logger, runtime, engine, execution_context = load_engine(engine_path)
-    image, resized_image, r, padding = preprocess(args.image)
-    detection_out, mask_prototypes = infer(engine, execution_context, resized_image)
+    input_tensor, outputs = allocate_buffers(engine, execution_context)
+
+    image = cv2.imread(args.image, cv2.IMREAD_COLOR_BGR)
+
+    resized_image, r, padding = preprocess(image)
+    detection_out, mask_prototypes = infer(execution_context, input_tensor, outputs, resized_image)
     boxes, pred_class, conf_scores, final_masks = postprocess(detection_out, mask_prototypes, 
                                                               image.shape, r, padding)
     ann_image = draw_predictions(image, boxes, pred_class, conf_scores, final_masks, names)

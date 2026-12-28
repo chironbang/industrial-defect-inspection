@@ -64,17 +64,41 @@ Open [the exploration notebook](notebooks/01_data_exploration.ipynb) in VS Code,
 - **Mask fidelity.** YOLO polygons reproduced 485 of 497 masks exactly in the OpenCV check. Outer contours filled small holes in 12 masks. The COCO masks retain the original pixels.
 - **Augmentation artifacts.** Rectangular patches can introduce visible seams or transfer background pixels, especially around toothbrush heads.
 
-## Deployment plan
+## YOLO11n-seg results
 
-### YOLO11n-seg on the FAU workstation
+**TensorRT cut mean GPU inference time from about 16 ms to 7.6 ms per image.** Both models ran about 2.1× faster on the GPU and 1.6× faster end to end. Across the four accuracy metrics, the largest difference between backends was 0.14 percentage points.
 
-1. Verify GPU access and TensorRT availability directly in WSL2.
-2. Export `best.pt` to FP32 ONNX and compare boxes, scores and masks with PyTorch on the same images.
-3. Build a workstation FP32 TensorRT engine with `trtexec`.
-4. Run one image end to end in Python with TensorRT and OpenCV. Save the annotated image locally.
-5. Check predictions against PyTorch and benchmark accuracy, latency, throughput and memory on the 200 real test images.
+### Accuracy on 200 real test images
 
-### VLMs on the same workstation
+The original model trained on 135 real images. The augmented model trained on the same images plus 1,840 copy-paste examples. Both used the same 978 validation images, including 920 synthetic examples.
+
+| Training | Backend | Box mAP50 | Box mAP50–95 | Mask mAP50 | Mask mAP50–95 |
+|---|---|---:|---:|---:|---:|
+| Original | PyTorch | 70.43% | 44.37% | 68.77% | 42.80% |
+| Original | TensorRT | 70.57% | 44.49% | 68.91% | 42.88% |
+| Augmented | PyTorch | 68.83% | 45.42% | 68.43% | 42.65% |
+| Augmented | TensorRT | 68.83% | 45.47% | 68.43% | 42.66% |
+
+**Copy-paste augmentation had mixed results.** In PyTorch, box mAP50–95 rose by 1.05 percentage points while box mAP50 fell by 1.60 points. Both mask metrics changed by less than 0.35 points. These results cover one training run per condition on one split. They do not establish whether the small differences would persist across training seeds.
+
+### Workstation performance
+
+We tested FP32 inference on an NVIDIA RTX A6000 under WSL2 with a batch size of 1 and 640 × 640 inputs. We exported each checkpoint to ONNX and built the TensorRT engine with `trtexec --noTF32`. Both backends used the same preprocessing, class-aware NMS and mask reconstruction.
+
+| Training | Backend | GPU latency (ms) | End-to-end latency (ms) | Images/s | GPU memory (MiB, approx.) |
+|---|---|---:|---:|---:|---:|
+| Original | PyTorch | 16.37 ± 0.99 | 26.41 ± 4.29 | 37.86 | 172 |
+| Original | TensorRT | 7.70 ± 0.84 | 16.84 ± 3.48 | 59.40 | 82 |
+| Augmented | PyTorch | 16.16 ± 0.80 | 26.50 ± 4.76 | 37.74 | 172 |
+| Augmented | TensorRT | 7.61 ± 0.84 | 16.73 ± 3.62 | 59.76 | 82 |
+
+- **Timing.** After 20 warm-up iterations, we measured mean ± standard deviation over 200 images at confidence 0.25. CUDA events timed model execution. End-to-end latency includes preprocessing, memory transfers and postprocessing, excluding disk I/O and visualization. Images/s is the reciprocal of mean end-to-end latency in seconds.
+- **Memory.** We measured the drop in device-wide free memory from before model loading to after warm-up. This estimate can include other GPU activity and does not measure peak usage.
+- **Accuracy.** A separate pass at confidence 0.001 saved predictions for each image. We used Ultralytics to match boxes and masks against the YOLO polygon labels at IoU thresholds from 0.50 to 0.95.
+
+The [benchmark script](src/deployment/yolo/workstation/benchmark.py) saves `metrics.json` and per-image predictions. The [evaluator](src/deployment/yolo/evaluate_predictions.py) writes `accuracy.json` in the same `outputs/deployment/yolo/workstation/benchmark/<experiment>/<backend>/` directory.
+
+## VLMs on the same workstation
 
 Start with zero-shot evaluation, then explore supervised fine-tuning and GRPO. Deploy the selected VLM locally and compare it with YOLO on the same test images using metrics both models support.
 
